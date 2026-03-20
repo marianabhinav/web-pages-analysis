@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Analysis Result</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  {{if .Error}}
+    <h1>Error</h1>
+    <p style="color: red;">{{.Error}}</p>
+    <p><a href="/">Go back</a></p>
+  {{else if .Result}}
+    <h1>Analysis for {{.Result.URL}}</h1>
+    <p>Status: {{.Result.StatusCode}}</p>
+    <p>HTML Version: {{.Result.HTMLVersion}}</p>
+    <p>Title: {{.Result.Title}}</p>
+    <h2>Headings</h2>
+    <ul>
+      {{range $k, $v := .Result.HeadingsByLevel}}
+        <li>{{$k}}: {{$v}}</li>
+      {{end}}
+    </ul>
+    <p>Internal links: {{.Result.InternalLinks}}</p>
+    <p>External links: {{.Result.ExternalLinks}}</p>
+    <p>Inaccessible links: {{.Result.InaccessibleLinks}}</p>
+    <p>Contains login form: {{.Result.HasLoginForm}}</p>
+    <p><a href="/">Analyze another</a></p>
+  {{end}}
+</body>
+</html>
