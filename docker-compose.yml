@@ -1,0 +1,158 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: web-pages-analysis:local
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    environment:
+      - CACHE_TTL_SECONDS=60
+      # Example override for max body size (optional)
+      # - MAX_BODY_SIZE_BYTES=1048576
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/metrics"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - wpa_net
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - wpa_net
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_DASHBOARDS_JSON_ENABLED=true
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      - prometheus
+      - web
+      - loki-proxy
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    networks:
+      - wpa_net
+
+  loki-1:
+    image: grafana/loki:2.8.3
+    container_name: web-pages-analysis-loki-1
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./loki/config.yaml:/etc/loki/local-config.yaml:ro
+      - loki1_data:/loki
+    networks:
+      wpa_net:
+        aliases:
+          - loki-1
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3100/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  loki-2:
+    image: grafana/loki:2.8.3
+    container_name: web-pages-analysis-loki-2
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - ./loki/config.yaml:/etc/loki/local-config.yaml:ro
+      - loki2_data:/loki
+    networks:
+      wpa_net:
+        aliases:
+          - loki-2
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3100/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  loki-proxy:
+    image: nginx:1.25-alpine
+    container_name: web-pages-analysis-loki-proxy
+    volumes:
+      - ./loki/proxy.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "3100:3100"
+    depends_on:
+      - loki-1
+      - loki-2
+    networks:
+      wpa_net:
+        aliases:
+          - loki
+          - loki-proxy
+
+  promtail:
+    # Use a newer promtail image to ensure Docker API client supports recent Docker daemon API versions.
+    image: grafana/promtail:latest
+    volumes:
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./promtail/promtail-config.yaml:/etc/promtail/config.yml:ro
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki-proxy
+    environment:
+      # If Docker client compatibility issue occurs, you can try setting DOCKER_API_VERSION to the daemon's minimum, e.g. 1.44
+      # Note: this only affects the client version negotiation; if the client binary lacks newer API features, upgrade the image instead.
+      - DOCKER_API_VERSION=${DOCKER_API_VERSION:-}
+    networks:
+      - wpa_net
+
+  tempo:
+    image: grafana/tempo:2.4.1
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo_data:/var/tempo
+    ports:
+      - "3200:3200" # Tempo HTTP API
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    networks:
+      - wpa_net
+
+volumes:
+  prometheus_data:
+  grafana_data:
+  loki1_data:
+  loki2_data:
+  loki_data:
+  tempo_data:
+
+networks:
+  wpa_net:
+    driver: bridge
